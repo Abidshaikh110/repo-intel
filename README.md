@@ -1,65 +1,346 @@
-# Repo Intel
+# \# Repo Intel 2.1
 
-Repo Intel is a Streamlit workspace for analysing public GitHub repositories with GitHub REST API and Groq.
+# 
 
-## Features
+# \### AI-Powered GitHub Repository Intelligence Workspace
 
-- Repository metadata and selected source-file analysis
-- AI summaries and potential code-review findings
-- Directory-level architecture map inferred from the repository tree
-- File explorer with source preview and file-focused AI questions
-- Repository-wide Ask AI workspace with recent conversation context
-- Generated documentation and CSV / JSON / Markdown exports
-- Light and dark appearance modes
-- Local caching to reduce repeated Groq requests
-- Automatic retries for transient GitHub API failures
+# 
 
-> AI findings are hypotheses, not proof of defects. Verify them manually. The architecture view is based on directory structure, not a verified runtime dependency graph.
+# Repo Intel is an AI-powered developer workspace built with \*\*Python, Streamlit, GitHub REST API, and Groq\*\*. It helps developers understand unfamiliar codebases, explore source files, identify potential code issues, visualize repository structure, and generate technical documentation.
 
-## Setup (Windows PowerShell)
+# 
 
-```powershell
-cd "C:\Users\YOUR_USERNAME\path\to\repo-intel"
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-Copy-Item .env.example .env
-notepad .env
-```
+# \---
 
-Add your Groq key to `.env`:
+# 
 
-```env
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=openai/gpt-oss-20b
-GITHUB_TOKEN=
-```
+# \## Features
 
-Keep `.env` private. Never commit it or share screenshots containing the key. A read-only GitHub token is optional and can help with API rate limits.
+# 
 
-## Run
+# \- \*\*GitHub Integration\*\* — Analyze public GitHub repositories.
 
-```powershell
-streamlit run app.py
-```
+# \- \*\*ZIP Upload\*\* — Upload a local repository as a ZIP archive.
 
-Open the local URL printed by Streamlit, usually `http://localhost:8501`.
+# \- \*\*AI Repository Analysis\*\* — Generate summaries and insights about source files.
 
-## Test
+# \- \*\*Architecture Explorer\*\* — Explore the repository's directory structure.
 
-```powershell
-python -m pytest -q
-```
+# \- \*\*File Explorer\*\* — Browse source files, preview code, and ask file-specific questions.
 
-## CLI
+# \- \*\*AI Code Review\*\* — Identify potential bugs and code-quality concerns.
 
-```powershell
-python main.py psf/requests --max-files 8
-```
+# \- \*\*Ask AI\*\* — Chat with an AI assistant about the analyzed repository.
 
-## Notes
+# \- \*\*Documentation Generator\*\* — Generate project documentation.
 
-- Groq usage is subject to the limits of your Groq account and selected model.
-- GitHub's unauthenticated API has rate limits. Network resets can still occur; Repo Intel retries some temporary GET failures automatically.
-- The selected source-file count controls analysis cost and time.
+# \- \*\*Export Options\*\* — Export results in CSV, JSON, and Markdown formats.
+
+# \- \*\*Caching\*\* — Reduce repeated AI requests and improve efficiency.
+
+# \- \*\*Light and Dark Modes\*\* — Choose your preferred interface appearance.
+
+# 
+
+# \## Technology Stack
+
+# 
+
+# | Technology | Purpose |
+
+# |---|---|
+
+# | Python | Core application |
+
+# | Streamlit | Interactive web interface |
+
+# | Groq | AI-powered analysis |
+
+# | LangChain | LLM integration |
+
+# | GitHub REST API | Repository access |
+
+# | Pandas | Data processing and exports |
+
+# 
+
+# \## Project Structure
+
+# 
+
+# ```text
+
+# repo-intel/
+
+# │
+
+# ├── app.py
+
+# ├── main.py
+
+# ├── requirements.txt
+
+# ├── README.md
+
+# ├── .env.example
+
+# │
+
+# ├── .streamlit/
+
+# │   └── config.toml
+
+# │
+
+# ├── repo\_intel/
+
+# │   ├── \_\_init\_\_.py
+
+# │   ├── analyzer.py
+
+# │   ├── config.py
+
+# │   ├── github\_client.py
+
+# │   └── models.py
+
+# │
+
+# └── tests/
+
+# &#x20;   ├── test\_github\_client.py
+
+# &#x20;   └── test\_models.py
+
+# ```
+
+# 
+
+# \## Installation
+
+# 
+
+# \### 1. Clone the repository
+
+# 
+
+# ```bash
+
+# git clone https://github.com/Abidshaikh110/repo-intel.git
+
+# cd repo-intel
+
+# ```
+
+# 
+
+# \### 2. Create a virtual environment
+
+# 
+
+# \*\*Windows PowerShell:\*\*
+
+# 
+
+# ```powershell
+
+# py -m venv .venv
+
+# .\\.venv\\Scripts\\Activate.ps1
+
+# ```
+
+# 
+
+# \### 3. Install dependencies
+
+# 
+
+# ```bash
+
+# python -m pip install --upgrade pip
+
+# pip install -r requirements.txt
+
+# ```
+
+# 
+
+# \### 4. Configure environment variables
+
+# 
+
+# Create your environment file:
+
+# 
+
+# ```powershell
+
+# Copy-Item .env.example .env
+
+# notepad .env
+
+# ```
+
+# 
+
+# Add your Groq API key:
+
+# 
+
+# ```env
+
+# GROQ\_API\_KEY=your\_groq\_api\_key
+
+# GROQ\_MODEL=openai/gpt-oss-20b
+
+# GITHUB\_TOKEN=
+
+# ```
+
+# 
+
+# A GitHub token is optional and can help with API rate limits.
+
+# 
+
+# \*\*Important:\*\* Keep your `.env` file private. Never upload API keys or other secrets to GitHub.
+
+# 
+
+# \## Run the Application
+
+# 
+
+# Start the Streamlit application:
+
+# 
+
+# ```bash
+
+# streamlit run app.py
+
+# ```
+
+# 
+
+# Open the local URL displayed in your terminal, usually:
+
+# 
+
+# ```text
+
+# http://localhost:8501
+
+# ```
+
+# 
+
+# \## Usage
+
+# 
+
+# 1\. Open Repo Intel in your browser.
+
+# 2\. Connect a public GitHub repository or upload a repository ZIP.
+
+# 3\. Choose the maximum number of files to analyze.
+
+# 4\. Start repository analysis.
+
+# 5\. Explore the Overview, Files, Architecture, and Code Review pages.
+
+# 6\. Ask questions through the Ask AI workspace.
+
+# 7\. Generate and export documentation.
+
+# 
+
+# \## Run Tests
+
+# 
+
+# Execute the test suite:
+
+# 
+
+# ```bash
+
+# python -m pytest -q
+
+# ```
+
+# 
+
+# \## Command-Line Usage
+
+# 
+
+# Repo Intel also includes a command-line entry point:
+
+# 
+
+# ```bash
+
+# python main.py psf/requests --max-files 8
+
+# ```
+
+# 
+
+# \## Important Notes
+
+# 
+
+# \- AI-generated findings are suggestions, not proof of defects. Review them manually.
+
+# \- The architecture visualization is inferred from directory structure; it is not a verified runtime dependency graph.
+
+# \- Groq usage is subject to API rate limits and account restrictions.
+
+# \- GitHub API rate limits may affect repository access.
+
+# \- ZIP uploads and supported source-file processing have separate size limits.
+
+# 
+
+# \## Future Improvements
+
+# 
+
+# \- More advanced dependency analysis.
+
+# \- Improved code-quality metrics.
+
+# \- Additional export formats.
+
+# \- More detailed repository insights.
+
+# \- Deployment as a publicly accessible web application.
+
+# 
+
+# \## Author
+
+# 
+
+# \*\*Abid Ali\*\*
+
+# 
+
+# Software Engineering | Python | AI \& Machine Learning
+
+# 
+
+# GitHub: \[@Abidshaikh110](https://github.com/Abidshaikh110)
+
+# 
+
+# \---
+
+# 
+
+# \*Built to make understanding and exploring software repositories easier with AI.\*
+
+
+
