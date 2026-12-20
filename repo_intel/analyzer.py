@@ -22,7 +22,7 @@ _GROQ_LOCK = threading.Lock()
 
 # Conservative limits to reduce token consumption.
 MAX_FILE_CHARS = min(config.MAX_PROMPT_CHARS, 8000)
-MAX_OUTPUT_TOKENS = 1400
+MAX_OUTPUT_TOKENS = 2048
 MAX_RATE_LIMIT_RETRIES = 3
 
 
@@ -129,6 +129,8 @@ class RepoAnalyzer:
             model=model,
             temperature=0,
             max_tokens=MAX_OUTPUT_TOKENS,
+            reasoning_effort="low",
+            model_kwargs={"include_reasoning": False},
             api_key=key,
         )
 
@@ -285,12 +287,38 @@ Setup & Usage, and Extension Points."""
     def _invoke_with_retry(self, chain, inputs: dict, operation: str):
         """Invoke Groq with controlled retries for rate limits."""
 
+        empty_response_retries = 1
+        empty_attempts = 0
+
         for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
             try:
                 with _GROQ_LOCK:
-                    return chain.invoke(inputs)
+                    result = chain.invoke(inputs)
+
+                # LangChain's string parser should return text. Do not send an
+                # empty answer into the JSON-repair chain as another request.
+                if result is None or not str(result).strip():
+                    if empty_attempts < empty_response_retries:
+                        empty_attempts += 1
+                        print(
+                            f"Groq returned an empty response during {operation}. "
+                            "Retrying once..."
+                        )
+                        time.sleep(2)
+                        continue
+
+                    raise RuntimeError(
+                        f"Groq returned an empty response during {operation} "
+                        "after one retry. The request reached Groq, but no final "
+                        "text answer was returned."
+                    )
+
+                return result
 
             except Exception as error:
+                if isinstance(error, RuntimeError) and "empty response" in str(error).lower():
+                    raise
+
                 if not _is_rate_limit_error(error):
                     raise
 
