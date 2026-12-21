@@ -14,7 +14,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
-# Project cache
+# Project cache (may contain analysis of private code)
 .repo_intel_cache/
 .cache/
 

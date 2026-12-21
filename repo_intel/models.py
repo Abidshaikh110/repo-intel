@@ -1,5 +1,6 @@
-
 """Typed data models for GitHub metadata and AI analysis."""
+
+from __future__ import annotations
 
 from typing import Literal
 
@@ -16,9 +17,12 @@ class RepoMeta(BaseModel):
     forks: int = 0
     open_issues: int = 0
     license_name: str = "Not specified"
+    private: bool = False
+    ref: str = ""  # branch, tag or commit the user asked for ("" = default branch)
+    commit_sha: str = ""  # resolved commit that was actually analysed
 
     @classmethod
-    def from_api(cls, data: dict) -> "RepoMeta":
+    def from_api(cls, data: dict) -> RepoMeta:
         license_data = data.get("license") or {}
 
         return cls(
@@ -35,6 +39,7 @@ class RepoMeta(BaseModel):
                 or license_data.get("name")
                 or "Not specified"
             ),
+            private=bool(data.get("private", False)),
         )
 
 
@@ -45,18 +50,42 @@ class SourceFile(BaseModel):
     sha: str = ""
 
 
+class RepoSnapshot(BaseModel):
+    """Everything fetched from a repository (GitHub or ZIP) for analysis."""
+
+    tree: list[str] = Field(
+        default_factory=list,
+        description="All candidate source paths, most important first",
+    )
+    files: list[SourceFile] = Field(default_factory=list)
+    indexed_files: list[SourceFile] = Field(
+        default_factory=list,
+        description="Extra files kept only for Ask AI search and the import graph",
+    )
+    truncated: bool = Field(
+        default=False,
+        description="True when the file listing itself was cut short "
+        "(GitHub API truncation or the ZIP candidate cap)",
+    )
+    errors: dict[str, str] = Field(
+        default_factory=dict,
+        description="Files selected for analysis that could not be fetched",
+    )
+
+
 class BugFinding(BaseModel):
     severity: Literal["low", "medium", "high"]
-    title: str = Field(
-        description="Short name of the potential issue"
-    )
+    title: str = Field(description="Short name of the potential issue")
     line_hint: str = Field(
         description="Function name or approximate line(s); do not invent exact lines"
     )
-    explanation: str = Field(
-        description="Evidence-based explanation of the problem"
-    )
+    explanation: str = Field(description="Evidence-based explanation of the problem")
     suggested_fix: str
+    evidence: str = Field(
+        default="",
+        description="Exact line(s) copied from the file that prove the issue",
+    )
+    confidence: Literal["low", "medium", "high"] = "medium"
 
 
 class FileBugReport(BaseModel):
@@ -68,3 +97,11 @@ class FileAnalysis(BaseModel):
         description="Concise explanation of the file's purpose and important logic"
     )
     findings: list[BugFinding] = Field(default_factory=list)
+    truncated: bool = Field(
+        default=False,
+        description="True when only the start of a long file was analysed",
+    )
+    dropped_findings: int = Field(
+        default=0,
+        description="Findings discarded because their evidence is not in the file",
+    )

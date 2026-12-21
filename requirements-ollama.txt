@@ -1,0 +1,2 @@
+# Optional: run models locally with Ollama (LLM_PROVIDER=ollama).
+langchain-ollama>=0.2,<2
