@@ -113,12 +113,19 @@ def active_model() -> str:
     return OLLAMA_MODEL if LLM_PROVIDER == "ollama" else GROQ_MODEL
 
 
+
 def llm_problem() -> str:
-    """Empty string when the configured LLM provider is usable, else why not."""
+    """Empty string when the configured LLM provider is configured."""
     if LLM_PROVIDER == "ollama":
-        return ""  # no key needed; connection problems surface at call time
+        return ""
+
     if LLM_PROVIDER != "groq":
         return f"Unknown LLM_PROVIDER '{LLM_PROVIDER}'. Use 'groq' or 'ollama'."
-    if not GROQ_API_KEY:
-        return "GROQ_API_KEY is missing. Add it to your .env file."
+
+    if not GROQ_API_KEY or not GROQ_API_KEY.strip():
+        return (
+            "GROQ_API_KEY is missing. Add it to Streamlit Cloud → "
+            "Settings → Secrets, or to your local .env file."
+        )
+
     return ""

@@ -1,6 +1,7 @@
+
 """Safe reading of repository ZIP uploads.
 
-Nothing is ever extracted to disk; entries are read in memory with strict
+Nothing is extracted to disk. Entries are read in memory with strict
 limits so a hostile archive cannot exhaust memory or escape a directory.
 """
 
@@ -14,7 +15,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from . import config
-from .analysis_tools import detect_primary_language
+from .analysis_tools import detect_primary_language, language_counts
 from .models import RepoMeta, RepoSnapshot, SourceFile
 from .selection import Candidate, is_candidate, rank_candidates
 
@@ -27,19 +28,24 @@ class ZipRepositoryError(ValueError):
 
 def _clean_name(raw_name: str) -> PurePosixPath | None:
     path = PurePosixPath(raw_name.replace("\\", "/"))
+
     if not path.parts or path.is_absolute() or ".." in path.parts:
         return None
-    if re.match(r"^[A-Za-z]:$", path.parts[0]):  # Windows drive letter
+
+    if re.match(r"^[A-Za-z]:$", path.parts[0]):
         return None
+
     return path
 
 
 def _strip_common_root(paths: list[PurePosixPath]) -> int:
-    """Number of leading path parts to drop (1 for ``project/…`` archives)."""
-    if paths and all(len(p.parts) > 1 for p in paths):
-        first = {p.parts[0] for p in paths}
+    """Return 1 when all files share a common top-level directory."""
+    if paths and all(len(path.parts) > 1 for path in paths):
+        first = {path.parts[0] for path in paths}
+
         if len(first) == 1:
             return 1
+
     return 0
 
 
@@ -49,81 +55,149 @@ def read_zip_repository(
     max_files: int,
     pinned: list[str] | None = None,
 ) -> tuple[RepoMeta, RepoSnapshot]:
-    """Read *raw* ZIP bytes and return repository metadata and a snapshot."""
+    """Read ZIP bytes and return metadata plus a repository snapshot."""
+
     if not 1 <= max_files <= 50:
         raise ZipRepositoryError("Choose between 1 and 50 files to analyse.")
+
     if len(raw) > config.MAX_ZIP_MB * 1024 * 1024:
         raise ZipRepositoryError(
-            f"ZIP upload is too large. Maximum upload size is {config.MAX_ZIP_MB} MB."
+            f"ZIP upload is too large. Maximum upload size is "
+            f"{config.MAX_ZIP_MB} MB."
         )
 
     try:
         archive = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile as exc:
-        raise ZipRepositoryError("The uploaded file is not a valid ZIP archive.") from exc
+        raise ZipRepositoryError(
+            "The uploaded file is not a valid ZIP archive."
+        ) from exc
 
     stem = Path(filename or "").stem
-    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", stem).strip("-") or "uploaded-repository"
+    safe_name = (
+        re.sub(r"[^A-Za-z0-9_.-]+", "-", stem).strip("-")
+        or "uploaded-repository"
+    )
 
     with archive:
         entries = archive.infolist()
+
         if len(entries) > config.MAX_ZIP_ENTRIES:
             raise ZipRepositoryError(
-                f"This ZIP contains too many entries. Limit: {config.MAX_ZIP_ENTRIES:,}."
+                f"This ZIP contains too many entries. "
+                f"Limit: {config.MAX_ZIP_ENTRIES:,}."
             )
 
-        # Pass 1: collect candidates. Skipped folders such as node_modules are
-        # never counted against any limit.
+        # Pass 1: collect safe file entries.
         usable: list[tuple[PurePosixPath, zipfile.ZipInfo]] = []
+
         for info in entries:
             if info.is_dir():
                 continue
+
             path = _clean_name(info.filename)
+
             if path is None:
                 continue
+
+            # Ignore symbolic links.
             if stat.S_ISLNK(info.external_attr >> 16):
                 continue
+
             usable.append((path, info))
 
-        drop = _strip_common_root([p for p, _ in usable])
+        drop = _strip_common_root([path for path, _ in usable])
+
+        # Keep the complete safe inventory independently of AI candidates.
+        all_paths: set[str] = set()
+
         candidates: list[Candidate] = []
         info_by_path: dict[str, zipfile.ZipInfo] = {}
-        capped = False
+
+        seen_paths: set[str] = set()
+        candidate_capped = False
+
         for path, info in usable:
             display = PurePosixPath(*path.parts[drop:]).as_posix()
+
+            if not display or display == ".":
+                continue
+
+            # Avoid duplicate normalized paths.
+            if display in seen_paths:
+                continue
+
+            seen_paths.add(display)
+            # Exclude generated and dependency/cache directories from
+            # the visible inventory as well as from AI candidate selection.
+            parts = PurePosixPath(display).parts
+            if {part.lower() for part in parts[:-1]} & config.SKIP_PARTS:
+                continue
+
+            all_paths.add(display)
+
             if not is_candidate(display, info.file_size):
                 continue
+
+            # Continue collecting inventory after the candidate limit.
+            # Only the AI-eligible candidate list is capped.
             if len(candidates) >= config.MAX_ZIP_CANDIDATES:
-                capped = True
-                break
-            candidates.append(Candidate(path=display, size=info.file_size))
+                candidate_capped = True
+                continue
+
+            candidates.append(
+                Candidate(
+                    path=display,
+                    size=info.file_size,
+                )
+            )
             info_by_path[display] = info
 
         ranked = rank_candidates(candidates, pinned)
+
         if not ranked:
             raise ZipRepositoryError(
-                "No supported source files were found in this ZIP. Check that it "
-                "contains files such as .py, .js, .html or .md."
+                "No supported source files were found in this ZIP. "
+                "Check that it contains files such as .py, .js, .html or .md."
             )
 
-        # Pass 2: read the files that will be analysed, then extra files that
-        # are only kept for Ask AI search and the import graph.
+        # Ranked candidates appear first for compatibility with existing
+        # selection logic. Every other safe file remains in the inventory.
+        ranked_paths = [candidate.path for candidate in ranked]
+
+        complete_tree = ranked_paths + sorted(
+            all_paths - set(ranked_paths)
+        )
+
+        # Pass 2: read selected files and bounded extra search files.
         def read_one(candidate: Candidate):
             info = info_by_path[candidate.path]
+
             if (
                 info.compress_size
-                and info.file_size / info.compress_size > MAX_COMPRESSION_RATIO
+                and info.file_size / info.compress_size
+                > MAX_COMPRESSION_RATIO
             ):
                 return None, "Skipped: suspicious compression ratio."
+
             try:
                 with archive.open(info) as handle:
                     data = handle.read(config.MAX_FILE_BYTES + 1)
-            except (RuntimeError, zipfile.BadZipFile, OSError, NotImplementedError) as exc:
+
+            except (
+                RuntimeError,
+                zipfile.BadZipFile,
+                OSError,
+                NotImplementedError,
+            ) as exc:
                 return None, f"Could not read file from ZIP: {exc}"
+
             if len(data) > config.MAX_FILE_BYTES:
                 return None, "Skipped: file is larger than the size limit."
+
             if b"\x00" in data[:8192]:
                 return None, "Skipped: looks like a binary file."
+
             return (
                 SourceFile(
                     path=candidate.path,
@@ -137,24 +211,35 @@ def read_zip_repository(
         files: list[SourceFile] = []
         indexed: list[SourceFile] = []
         errors: dict[str, str] = {}
+
         for candidate in ranked:
             if len(files) < max_files:
                 source, error = read_one(candidate)
+
                 if source:
                     files.append(source)
                 else:
                     errors[candidate.path] = error
+
             elif len(indexed) < config.ZIP_INDEX_LIMIT:
                 source, _ = read_one(candidate)
+
                 if source:
                     indexed.append(source)
+
             else:
                 break
 
-        known = {c.path.lower() for c in ranked}
+        known = {candidate.path.lower() for candidate in ranked}
+
         for pin in pinned or []:
             if pin.lower() not in known:
-                errors[pin] = "Pinned file not found among analysable files."
+                errors[pin] = (
+                    "Pinned file not found among analysable files."
+                )
+
+        # ZIP language statistics count every safe inventory file.
+        languages = language_counts(complete_tree)
 
     if not files:
         raise ZipRepositoryError(
@@ -162,17 +247,20 @@ def read_zip_repository(
             + (next(iter(errors.values())) if errors else "")
         )
 
-    tree = [c.path for c in ranked]
     meta = RepoMeta(
         full_name=f"Local ZIP / {safe_name}",
         description="Repository uploaded from a local ZIP archive.",
-        language=detect_primary_language(tree),
+        language=detect_primary_language(complete_tree),
         default_branch="local ZIP",
     )
+
     return meta, RepoSnapshot(
-        tree=tree,
+        tree=complete_tree,
+        candidate_paths=ranked_paths,
+        languages=languages,
+        language_stats_unit="files",
         files=files,
         indexed_files=indexed,
-        truncated=capped,
+        truncated=candidate_capped,
         errors=errors,
     )

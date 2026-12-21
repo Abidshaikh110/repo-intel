@@ -97,7 +97,11 @@ def test_max_files_validated():
 def test_candidate_cap_marks_snapshot_truncated(monkeypatch):
     monkeypatch.setattr(config, "MAX_ZIP_CANDIDATES", 3)
     _, snap = read({f"p/f{i}.py": "x=1\n" * 30 for i in range(10)})
-    assert snap.truncated and len(snap.tree) == 3
+
+    assert snap.truncated
+    assert len(snap.tree) == 10
+    assert len(snap.candidate_paths) == 3
+    assert set(snap.candidate_paths).issubset(set(snap.tree))
 
 
 def test_metadata_and_hashes():

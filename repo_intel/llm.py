@@ -46,13 +46,19 @@ def build_llm(
     return _build_groq(model, api_key, max_tokens)
 
 
+
 def _build_groq(model, api_key, max_tokens):
     from langchain_groq import ChatGroq
 
     model = model or config.GROQ_MODEL
-    key = api_key or config.GROQ_API_KEY
-    if not key:
-        raise ValueError("GROQ_API_KEY is missing. Add it to your .env file.")
+
+    # An explicitly supplied key takes precedence, including an empty key.
+    key = config.GROQ_API_KEY if api_key is None else api_key
+
+    if not key or not key.strip():
+        raise ValueError(
+            "GROQ_API_KEY is missing. Add it to your .env file."
+        )
 
     kwargs: dict[str, Any] = {
         "model": model,
@@ -60,6 +66,12 @@ def _build_groq(model, api_key, max_tokens):
         "max_tokens": max_tokens,
         "api_key": key,
     }
+
+    if "gpt-oss" in model.lower():
+        kwargs["reasoning_effort"] = "low"
+        kwargs["model_kwargs"] = {"include_reasoning": False}
+
+    return ChatGroq(**kwargs)
     # Reasoning controls only exist on reasoning models such as gpt-oss.
     if "gpt-oss" in model.lower():
         kwargs["reasoning_effort"] = "low"

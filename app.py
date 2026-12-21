@@ -1,4 +1,4 @@
-
+﻿
 """Repo Intel 2.1 — Developer Intelligence Workspace."""
 from __future__ import annotations
 
@@ -743,8 +743,9 @@ def run_analysis(meta, snapshot):
 
         st.write("**2 / 4 · Source files retrieved**")
         st.write(
-            f"Retrieved {len(snapshot.files)} of "
-            f"{len(snapshot.tree)} candidate source files."
+            f"Downloaded {len(snapshot.files)} files for analysis "
+            f"from {len(snapshot.candidate_paths)} eligible source files. "
+            f"The repository inventory contains {len(snapshot.tree)} files."
         )
 
         if snapshot.errors:
@@ -800,7 +801,11 @@ def run_analysis(meta, snapshot):
 
         st.session_state.analysis_result = {
             "meta": meta.model_dump(),
+             
             "tree": snapshot.tree,
+            "candidate_paths": snapshot.candidate_paths,
+            "languages": snapshot.languages,
+            "language_stats_unit": snapshot.language_stats_unit,
             "files": [f.model_dump() for f in snapshot.files],
             "indexed_files": [
                 f.model_dump() for f in snapshot.indexed_files
@@ -1214,7 +1219,11 @@ medium = sum(
 
 low = len(findings) - high - medium
 
-langs = language_counts(f["path"] for f in files)
+langs = result.get("languages") or language_counts(
+    path for path in result.get("tree", [])
+)
+
+language_unit = result.get("language_stats_unit", "files")
 
 
 # =========================================================
@@ -1244,7 +1253,7 @@ if page == "Overview":
         ("Stars", f"{meta.get('stars', 0):,}", "GitHub stars"),
         ("Files reviewed", str(len(analyses)), "Selected source files"),
         ("Findings", str(len(findings)), "AI review suggestions"),
-        ("Languages", str(len(langs)), "Inspected file types"),
+        ("Languages", str(len(langs)), "Repository-wide languages and file types"),
         ("Open issues", f"{meta.get('open_issues', 0):,}",
          "GitHub metadata"),
     ]
@@ -1264,7 +1273,12 @@ if page == "Overview":
         heading(
             "REPOSITORY COMPOSITION",
             "Language distribution",
-            "Based on the selected source files.",
+
+        (
+            "Repository-wide language byte distribution from GitHub."
+            if language_unit == "bytes"
+            else "File-type distribution across the repository inventory."
+        ),
         )
 
         if langs:
@@ -1349,7 +1363,10 @@ if page == "Overview":
 # =========================================================
 
 elif page == "Files":
-    paths = [f.get("path", "") for f in files if f.get("path")]
+    paths = sorted(
+    set(result.get("tree", [])),
+    key=str.lower,
+    )
     paths = sorted(set(paths), key=str.lower)
     errors = result.get("errors") or {}
 
@@ -1394,6 +1411,16 @@ elif page == "Files":
             if st.session_state.selected_file not in paths:
                 st.session_state.selected_file = paths[0]
 
+            # Quick selection dropdown, alongside the folder-based navigator.
+            quick_selected = st.selectbox(
+                "Quick file selection",
+                options=paths,
+                index=paths.index(st.session_state.selected_file),
+                key="file_quick_select",
+            )
+            if quick_selected != st.session_state.selected_file:
+                st.session_state.selected_file = quick_selected
+
             # Group paths by their parent directory for a readable tree-like navigator.
             grouped_paths = {}
             for path in visible_paths:
@@ -1424,10 +1451,23 @@ elif page == "Files":
 
         with detail_col:
             selected = st.session_state.selected_file
-            source = next((f for f in files if f.get("path") == selected), None)
+     
+            source = next(
+                  (f for f in files if f.get("path") == selected),
+                  None,
+            )
+
             if source is None:
-                st.info("Select a file from the explorer to view its details.")
+               st.info(
+                   "This file is present in the repository inventory, "
+                   "but its source content was not downloaded for this analysis."
+               )
+               st.caption(
+                   "The AI analysis limit controls downloaded source files, "
+                   "not the completeness of the repository inventory."
+               )
             else:
+             
                 analysis = analyses.get(selected, {})
                 content = source.get("content", "") or ""
                 extension = PurePosixPath(selected).suffix.lower().lstrip(".") or "text"
@@ -1461,10 +1501,11 @@ elif page == "Files":
                 st.markdown("</div>", unsafe_allow_html=True)
 
                 if selected in errors:
-                    st.error("This file could not be processed: " + str(errors[selected]))
+                    st.warning("This file could not be analysed: " + str(errors[selected]))
 
                 if analysis.get("truncated"):
                     st.warning("This is a long file. Only the retrieved excerpt was sent for AI analysis; the source preview below may also be limited to the downloaded content.")
+                    st.caption("only its first part was sent for AI analysis; the complete file remains listed in the repository inventory.")
 
                 if analysis:
                     st.markdown('<div class="panel">', unsafe_allow_html=True)
@@ -1541,7 +1582,7 @@ elif page == "Files":
                     if st.button("Ask about selected file", key="ask_file") and local_q.strip():
                         if message := limit_message("question", "questions"):
                             st.error(message)
-                        else:
+                    else:
                             try:
                                 with st.spinner("Reviewing file context..."):
                                     answer = ask_repository(local_q, result, [], focus_file=selected)
@@ -2470,3 +2511,5 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+

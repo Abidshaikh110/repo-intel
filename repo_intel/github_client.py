@@ -1,3 +1,4 @@
+
 """Small, defensive GitHub REST API client."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from . import config
+from .analysis_tools import language_counts
 from .models import RepoMeta, RepoSnapshot, SourceFile
 from .selection import Candidate, is_candidate, rank_candidates
 
@@ -34,11 +36,7 @@ class GitHubRateLimitError(GitHubError):
 
 
 def parse_repo_reference(value: str) -> str:
-    """Turn ``owner/repo`` or a GitHub URL into ``owner/repo``.
-
-    Accepts ``https://github.com/o/r``, ``github.com/o/r/tree/main``,
-    ``git@github.com:o/r.git`` and ``o/r.git``.
-    """
+    """Turn owner/repo or a GitHub URL into owner/repo."""
     value = (value or "").strip()
     if not value:
         raise GitHubError("Enter a GitHub repository.")
@@ -177,10 +175,7 @@ class GitHubClient:
         return ref
 
     def get_repo(self, full_name: str, ref: str | None = None) -> RepoMeta:
-        """Fetch metadata; accepts ``owner/name`` or any GitHub URL form.
-
-        *ref* optionally selects a branch, tag or commit to analyse.
-        """
+        """Fetch metadata; accepts owner/name or any GitHub URL form."""
         safe_name = self.validate_repo_name(parse_repo_reference(full_name))
         meta = RepoMeta.from_api(self._get(f"/repos/{safe_name}"))
         meta.ref = self.validate_ref(ref)
@@ -197,29 +192,74 @@ class GitHubClient:
         except (KeyError, TypeError) as exc:
             raise GitHubError(f"Could not resolve '{ref}' to a commit.") from exc
 
+    def _list_repository_data(
+        self, meta: RepoMeta, pinned: list[str] | None = None
+    ) -> tuple[list[Candidate], list[str], bool]:
+        """Return ranked source candidates and the complete available blob inventory."""
+        safe_repo = self.validate_repo_name(meta.full_name)
+        tree_sha = self._resolve_tree(meta)
+        response = self._get(
+            f"/repos/{safe_repo}/git/trees/{tree_sha}", recursive="1"
+        )
+
+        found: list[Candidate] = []
+        all_paths: list[str] = []
+
+        for node in response.get("tree", []):
+            if node.get("type") != "blob":
+                continue
+
+            path = node.get("path", "")
+            if not isinstance(path, str) or not path:
+                continue
+
+            all_paths.append(path)
+            size = node.get("size", 0) or 0
+
+            if is_candidate(path, size):
+                found.append(
+                    Candidate(path=path, size=size, sha=node.get("sha", ""))
+                )
+
+        ranked = rank_candidates(found, pinned)
+
+        # Keep ranked candidates first for compatibility with existing views
+        # and tests. Append every other blob path without duplicates.
+        ranked_paths = [candidate.path for candidate in ranked]
+        ranked_set = set(ranked_paths)
+        remaining_paths = sorted(
+            (path for path in all_paths if path not in ranked_set),
+            key=str.lower,
+        )
+        complete_tree = ranked_paths + remaining_paths
+
+        return ranked, complete_tree, bool(response.get("truncated", False))
+
     def list_code_paths(
         self, meta: RepoMeta, pinned: list[str] | None = None
     ) -> tuple[list[Candidate], bool]:
         """Return ranked analysable files and whether GitHub truncated the tree."""
+        ranked, _, truncated = self._list_repository_data(meta, pinned)
+        return ranked, truncated
+
+    def get_language_statistics(self, meta: RepoMeta) -> dict[str, int]:
+        """Fetch GitHub's repository-wide language byte counts."""
         safe_repo = self.validate_repo_name(meta.full_name)
-        tree_sha = self._resolve_tree(meta)
-        tree = self._get(f"/repos/{safe_repo}/git/trees/{tree_sha}", recursive="1")
-        found = []
-        for node in tree.get("tree", []):
-            if node.get("type") != "blob":
-                continue
-            path = node.get("path", "")
-            size = node.get("size", 0) or 0
-            if is_candidate(path, size):
-                found.append(Candidate(path=path, size=size, sha=node.get("sha", "")))
-        return rank_candidates(found, pinned), bool(tree.get("truncated", False))
+        data = self._get(f"/repos/{safe_repo}/languages")
+
+        if not isinstance(data, dict):
+            return {}
+
+        result = {}
+        for language, byte_count in data.items():
+            if isinstance(language, str) and isinstance(byte_count, int):
+                if byte_count > 0:
+                    result[language] = byte_count
+
+        return result
 
     def get_file(self, meta: RepoMeta, path: str, sha: str = "") -> SourceFile:
-        """Fetch one file.
-
-        When *sha* is known the immutable blob endpoint is used, so the content
-        always matches the tree that was listed even if the branch has moved.
-        """
+        """Fetch one file using its immutable blob SHA when available."""
         safe_repo = self.validate_repo_name(meta.full_name)
         if sha:
             data = self._get(f"/repos/{safe_repo}/git/blobs/{quote(sha, safe='')}")
@@ -231,7 +271,6 @@ class GitHubClient:
 
         encoding = data.get("encoding")
         content_b64 = data.get("content")
-        # Empty files legitimately come back as an empty base64 payload.
         if encoding != "base64" or content_b64 is None:
             raise GitHubError(f"GitHub did not return a base64 file payload for {path}.")
         try:
@@ -254,13 +293,11 @@ class GitHubClient:
         pinned: list[str] | None = None,
         extra_files: int | None = None,
     ) -> RepoSnapshot:
-        """List and download the most relevant files.
+        """Fetch a complete path inventory and bounded source contents.
 
-        The top *max_files* are returned in ``files`` (for AI analysis); the
-        next *extra_files* are returned in ``indexed_files`` (search only). A
-        file that cannot be fetched is recorded in ``snapshot.errors`` and does
-        not abort the run. Rate-limit errors do abort, because every later
-        request would fail too.
+        The full repository tree is stored in ``tree``. Ranked candidates are
+        stored separately in ``candidate_paths``. The top *max_files* are
+        downloaded for AI analysis and the next *extra_files* for search.
         """
         if not 1 <= max_files <= MAX_FILES_LIMIT:
             raise GitHubError(f"Choose between 1 and {MAX_FILES_LIMIT} files to analyse.")
@@ -271,9 +308,24 @@ class GitHubClient:
             extra_files = min(extra_files, UNAUTHENTICATED_INDEX_CAP)
         extra_files = max(0, extra_files)
 
-        ranked, truncated = self.list_code_paths(meta, pinned)
+        ranked, complete_tree, truncated = self._list_repository_data(meta, pinned)
         selected = ranked[:max_files]
         extras = ranked[max_files : max_files + extra_files]
+
+        # GitHub reports actual language byte counts. A non-rate-limit failure
+        # should not prevent repository analysis; use extension counts instead.
+        try:
+            languages = self.get_language_statistics(meta)
+            language_unit = "bytes" if languages else "files"
+        except GitHubRateLimitError:
+            raise
+        except GitHubError as exc:
+            log.warning("Could not retrieve GitHub language statistics: %s", exc)
+            languages = {}
+            language_unit = "files"
+
+        if not languages:
+            languages = language_counts(complete_tree)
 
         def fetch(candidate: Candidate):
             try:
@@ -298,13 +350,16 @@ class GitHubClient:
             else:
                 log.info("Index-only file %s skipped: %s", candidate.path, error)
 
-        known = {c.path.lower() for c in ranked}
+        known = {candidate.path.lower() for candidate in ranked}
         for pin in pinned or []:
             if pin.lower() not in known:
                 errors[pin] = "Pinned file not found among analysable files."
 
         return RepoSnapshot(
-            tree=[c.path for c in ranked],
+            tree=complete_tree,
+            candidate_paths=[candidate.path for candidate in ranked],
+            languages=languages,
+            language_stats_unit=language_unit,
             files=files,
             indexed_files=indexed,
             truncated=truncated,

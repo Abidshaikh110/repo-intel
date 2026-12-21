@@ -1,3 +1,4 @@
+
 """Typed data models for GitHub metadata and AI analysis."""
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ class RepoMeta(BaseModel):
     open_issues: int = 0
     license_name: str = "Not specified"
     private: bool = False
-    ref: str = ""  # branch, tag or commit the user asked for ("" = default branch)
-    commit_sha: str = ""  # resolved commit that was actually analysed
+    ref: str = ""
+    commit_sha: str = ""
 
     @classmethod
     def from_api(cls, data: dict) -> RepoMeta:
@@ -51,11 +52,23 @@ class SourceFile(BaseModel):
 
 
 class RepoSnapshot(BaseModel):
-    """Everything fetched from a repository (GitHub or ZIP) for analysis."""
+    """Repository inventory and the bounded source contents fetched for analysis."""
 
     tree: list[str] = Field(
         default_factory=list,
-        description="All candidate source paths, most important first",
+        description="Complete available repository file inventory, with ranked candidates first",
+    )
+    candidate_paths: list[str] = Field(
+        default_factory=list,
+        description="Ranked supported source files eligible for analysis",
+    )
+    languages: dict[str, int] = Field(
+        default_factory=dict,
+        description="Repository language statistics: bytes for GitHub, file counts for ZIP",
+    )
+    language_stats_unit: Literal["bytes", "files"] = Field(
+        default="files",
+        description="Unit used by the languages statistics",
     )
     files: list[SourceFile] = Field(default_factory=list)
     indexed_files: list[SourceFile] = Field(
@@ -64,8 +77,7 @@ class RepoSnapshot(BaseModel):
     )
     truncated: bool = Field(
         default=False,
-        description="True when the file listing itself was cut short "
-        "(GitHub API truncation or the ZIP candidate cap)",
+        description="True when the repository inventory listing was truncated or capped",
     )
     errors: dict[str, str] = Field(
         default_factory=dict,
