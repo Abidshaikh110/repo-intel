@@ -1363,232 +1363,397 @@ if page == "Overview":
 # =========================================================
 
 elif page == "Files":
-    paths = sorted(
-    set(result.get("tree", [])),
-    key=str.lower,
-    )
-    paths = sorted(set(paths), key=str.lower)
+    paths = sorted(set(result.get("tree", [])), key=str.lower)
     errors = result.get("errors") or {}
 
     heading(
         "SOURCE EXPLORER",
         "Repository file browser",
-        "Browse downloaded source files by folder, then inspect structured AI insights and source code.",
+        "Find a file, understand its purpose, review potential issues, and inspect its source.",
     )
 
     if not paths:
         st.info("No source files were returned for this repository.")
     else:
-        # File explorer summary
         analysed_paths = set(analyses)
         failed_paths = set(errors)
         not_analysed = set(paths) - analysed_paths - failed_paths
-        summary_cols = st.columns(4)
+
+        # 01 ? Repository summary
         summary_values = [
-            ("Downloaded", len(paths), "Source files available"),
-            ("AI analysed", len(analysed_paths.intersection(paths)), "Files with summaries"),
+            ("Downloaded", len(paths), "Files in repository inventory"),
+            ("AI analysed", len(analysed_paths.intersection(paths)), "Files with AI summaries"),
             ("Review findings", len(findings), "Potential issues flagged"),
-            ("Not analysed", len(not_analysed) + len(failed_paths.intersection(paths)), "Skipped or failed files"),
+            (
+                "Not analysed",
+                len(not_analysed) + len(failed_paths.intersection(paths)),
+                "Skipped or failed files",
+            ),
         ]
-        for col, (label, value, note) in zip(summary_cols, summary_values, strict=False):
+
+        summary_cols = st.columns(4)
+        for col, (label, value, note) in zip(
+            summary_cols, summary_values, strict=False
+        ):
             with col:
                 metric(label, f"{value:,}", note)
 
-        st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
-        explorer_col, detail_col = st.columns([0.88, 2.12], gap="large")
+        st.divider()
 
-        with explorer_col:
-            st.markdown('<div class="panel">', unsafe_allow_html=True)
-            heading("01 / FILE NAVIGATION", "Project files", "Search and select a file from its folder.")
+        # 02 ? File navigation
+        heading(
+            "01 / FILE NAVIGATION",
+            "Find a repository file",
+            "Search by filename or folder, or select a file directly.",
+        )
+
+        navigation_col, selection_col = st.columns([1.5, 1])
+
+        with navigation_col:
             file_query = st.text_input(
-                "Search files",
-                placeholder="Search filename or folder...",
+                "Search repository",
+                placeholder="e.g. cli.py, tests, config...",
                 key="file_explorer_search",
             ).strip().lower()
-            visible_paths = [p for p in paths if file_query in p.lower()]
-            st.caption(f"Showing {len(visible_paths):,} of {len(paths):,} files")
 
-            if st.session_state.selected_file not in paths:
-                st.session_state.selected_file = paths[0]
+        visible_paths = [
+            item for item in paths if file_query in item.lower()
+        ]
 
-            # Quick selection dropdown, alongside the folder-based navigator.
+        if st.session_state.selected_file not in paths:
+            st.session_state.selected_file = paths[0]
+
+        with selection_col:
             quick_selected = st.selectbox(
-                "Quick file selection",
+                "Selected file",
                 options=paths,
                 index=paths.index(st.session_state.selected_file),
+                format_func=lambda item: PurePosixPath(item).name,
                 key="file_quick_select",
             )
-            if quick_selected != st.session_state.selected_file:
-                st.session_state.selected_file = quick_selected
 
-            # Group paths by their parent directory for a readable tree-like navigator.
-            grouped_paths = {}
-            for path in visible_paths:
-                parent = str(PurePosixPath(path).parent)
-                if parent == ".":
-                    parent = "Repository root"
-                grouped_paths.setdefault(parent, []).append(path)
+        if quick_selected != st.session_state.selected_file:
+            st.session_state.selected_file = quick_selected
 
+        st.caption(
+            f"Showing {len(visible_paths):,} matching files "
+            f"out of {len(paths):,} repository files."
+        )
+
+        grouped_paths = {}
+        for item in visible_paths:
+            parent = str(PurePosixPath(item).parent)
+            if parent == ".":
+                parent = "Repository root"
+            grouped_paths.setdefault(parent, []).append(item)
+
+        with st.expander(
+            f"Browse folders ? {len(grouped_paths):,} folders",
+            expanded=bool(file_query),
+        ):
             if not visible_paths:
-                st.info("No files match this search.")
+                st.info("No files match your search.")
             else:
-                for folder, folder_paths in sorted(grouped_paths.items(), key=lambda item: item[0].lower()):
-                    selected_in_folder = st.session_state.selected_file in folder_paths
-                    with st.expander(f"📁 {folder}  ·  {len(folder_paths)}", expanded=selected_in_folder or bool(file_query)):
-                        for path in sorted(folder_paths, key=str.lower):
-                            is_selected = path == st.session_state.selected_file
-                            file_label = ("●  " if is_selected else "　 ") + PurePosixPath(path).name
-                            if st.button(
-                                file_label,
-                                key="file_pick_" + str(abs(hash(path))),
-                                use_container_width=True,
-                                type="primary" if is_selected else "secondary",
-                                help=path,
-                            ):
-                                st.session_state.selected_file = path
-                                st.rerun()
-            st.markdown("</div>", unsafe_allow_html=True)
+                folder_columns = st.columns(3)
 
-        with detail_col:
-            selected = st.session_state.selected_file
-     
-            source = next(
-                  (f for f in files if f.get("path") == selected),
-                  None,
+                for index, (folder, folder_paths) in enumerate(
+                    sorted(grouped_paths.items(), key=lambda item: item[0].lower())
+                ):
+                    with folder_columns[index % 3]:
+                        selected_in_folder = (
+                            st.session_state.selected_file in folder_paths
+                        )
+
+                        with st.expander(
+                            f"?? {folder} ? {len(folder_paths)}",
+                            expanded=selected_in_folder,
+                        ):
+                            for item in sorted(folder_paths, key=str.lower):
+                                is_selected = (
+                                    item == st.session_state.selected_file
+                                )
+                                file_label = (
+                                    "? " if is_selected else "? "
+                                ) + PurePosixPath(item).name
+
+                                if st.button(
+                                    file_label,
+                                    key="file_pick_" + str(abs(hash(item))),
+                                    use_container_width=True,
+                                    type="primary" if is_selected else "secondary",
+                                    help=item,
+                                ):
+                                    st.session_state.selected_file = item
+                                    st.rerun()
+
+        st.divider()
+
+        # 03 ? Selected file workspace
+        selected = st.session_state.selected_file
+
+        source = next(
+            (item for item in files if item.get("path") == selected),
+            None,
+        )
+
+        if source is None:
+            st.info(
+                "This file is present in the repository inventory, "
+                "but its source content was not downloaded for this analysis."
+            )
+            st.caption(
+                "The AI analysis limit controls downloaded source files, "
+                "not the completeness of the repository inventory."
+            )
+        else:
+            analysis = analyses.get(selected, {})
+            content = source.get("content", "") or ""
+            extension = (
+                PurePosixPath(selected).suffix.lower().lstrip(".") or "text"
+            )
+            line_count = len(content.splitlines())
+            file_size = source.get("size", len(content.encode("utf-8")))
+            status = (
+                "AI analysed"
+                if selected in analyses
+                else (
+                    "Retrieval failed"
+                    if selected in errors
+                    else "Downloaded"
+                )
             )
 
-            if source is None:
-               st.info(
-                   "This file is present in the repository inventory, "
-                   "but its source content was not downloaded for this analysis."
-               )
-               st.caption(
-                   "The AI analysis limit controls downloaded source files, "
-                   "not the completeness of the repository inventory."
-               )
-            else:
-             
-                analysis = analyses.get(selected, {})
-                content = source.get("content", "") or ""
-                extension = PurePosixPath(selected).suffix.lower().lstrip(".") or "text"
-                line_count = len(content.splitlines())
-                file_size = source.get("size", len(content.encode("utf-8")))
-                status = "AI analysed" if selected in analyses else ("Retrieval failed" if selected in errors else "Downloaded")
+            heading(
+                "02 / SELECTED FILE",
+                PurePosixPath(selected).name,
+                str(PurePosixPath(selected).parent),
+            )
 
-                st.markdown('<div class="panel">', unsafe_allow_html=True)
-                st.markdown(
-                    f'<div class="panel-label">02 / SELECTED SOURCE FILE</div>'
-                    f'<div class="panel-title" style="font-size:1.35rem;overflow-wrap:anywhere;">{html.escape(selected)}</div>'
-                    f'<div class="muted" style="font-size:.8rem;">{html.escape(str(PurePosixPath(selected).parent))}</div>',
-                    unsafe_allow_html=True,
+            st.code(selected, language="text")
+
+            detail_cols = st.columns(4)
+            detail_values = [
+                ("Language", extension.upper()),
+                ("File size", f"{file_size:,} bytes"),
+                ("Lines", f"{line_count:,}"),
+                ("Status", status),
+            ]
+
+            for col, (label, value) in zip(
+                detail_cols, detail_values, strict=False
+            ):
+                with col:
+                    metric(label, value, "")
+
+            if selected in errors:
+                st.warning(
+                    "This file could not be analysed: " + str(errors[selected])
                 )
-                info_cols = st.columns(4)
-                info_values = [
-                    ("Language", extension.upper()),
-                    ("File size", f"{file_size:,} B"),
-                    ("Lines", f"{line_count:,}"),
-                    ("Status", status),
-                ]
-                for col, (label, value) in zip(info_cols, info_values, strict=False):
-                    with col:
-                        st.markdown(
-                            f'<div class="metric" style="min-height:82px;padding:12px;">'
-                            f'<div class="metric-label">{html.escape(label)}</div>'
-                            f'<div style="font-weight:700;font-size:.95rem;margin-top:8px;overflow-wrap:anywhere;">{html.escape(value)}</div>'
-                            f'</div>',
-                            unsafe_allow_html=True,
-                        )
-                st.markdown("</div>", unsafe_allow_html=True)
 
-                if selected in errors:
-                    st.warning("This file could not be analysed: " + str(errors[selected]))
+            if analysis.get("truncated"):
+                st.warning(
+                    "This is a long file. Only the retrieved excerpt was sent "
+                    "for AI analysis; the source preview may also be limited."
+                )
+                st.caption(
+                    "only its first part was sent for AI analysis; the complete file remains listed in the repository inventory."
+                )
 
-                if analysis.get("truncated"):
-                    st.warning("This is a long file. Only the retrieved excerpt was sent for AI analysis; the source preview below may also be limited to the downloaded content.")
-                    st.caption("only its first part was sent for AI analysis; the complete file remains listed in the repository inventory.")
+            # 04 ? AI summary
+            st.divider()
+            heading(
+                "03 / AI FILE INTELLIGENCE",
+                "File overview",
+                "Understand the selected file's purpose and responsibilities.",
+            )
 
-                if analysis:
-                    st.markdown('<div class="panel">', unsafe_allow_html=True)
-                    heading("03 / AI FILE INTELLIGENCE", "File overview", "A concise explanation of the selected file's role.")
-                    st.write(analysis.get("summary") or "No AI summary is available for this file.")
-                    st.markdown("</div>", unsafe_allow_html=True)
-                else:
-                    st.info("This file was downloaded but does not have an AI-generated summary.")
+            if analysis:
+                with st.container(border=True):
+                    st.write(
+                        analysis.get("summary")
+                        or "No AI summary is available for this file."
+                    )
+            else:
+                st.info(
+                    "This file was downloaded but does not have "
+                    "an AI-generated summary."
+                )
 
-                overview_tab, review_tab, source_tab = st.tabs([
+            # 05 ? Organized file workspace
+            st.divider()
+
+            overview_tab, review_tab, source_tab = st.tabs(
+                [
                     "File details",
                     f"Code review ({len(analysis.get('findings', []))})",
                     "Source code",
-                ])
+                ]
+            )
 
-                with overview_tab:
-                    st.markdown('<div class="panel">', unsafe_allow_html=True)
-                    heading("FILE DETAILS", "Responsibilities and context")
-                    st.write("**Full path**")
-                    st.code(selected, language="text")
-                    st.write("**File type**")
-                    st.write(extension.upper())
-                    st.write("**Analysis coverage**")
+            with overview_tab:
+                heading(
+                    "FILE INFORMATION",
+                    "File details",
+                    "Metadata and AI analysis coverage for this file.",
+                )
+
+                info_left, info_right = st.columns(2)
+
+                with info_left:
+                    with st.container(border=True):
+                        st.markdown("**File location**")
+                        st.code(selected, language="text")
+                        st.markdown("**File type**")
+                        st.write(extension.upper())
+
+                with info_right:
+                    with st.container(border=True):
+                        st.markdown("**File statistics**")
+                        st.write(f"Size: **{file_size:,} bytes**")
+                        st.write(f"Lines: **{line_count:,}**")
+                        st.write(f"Analysis status: **{status}**")
+
+                heading(
+                    "ANALYSIS COVERAGE",
+                    "AI inspection status",
+                )
+
+                if analysis:
+                    st.success(
+                        "AI summary and code review are available for this file."
+                    )
+                elif selected in errors:
+                    st.error(
+                        "Analysis failed. Review the processing error above."
+                    )
+                else:
+                    st.warning(
+                        "Source is available, but AI analysis was not run "
+                        "for this file."
+                    )
+
+                if analysis.get("dropped_findings"):
+                    st.caption(
+                        f"{analysis['dropped_findings']} finding(s) were "
+                        "discarded because their quoted code could not "
+                        "be verified in the source."
+                    )
+
+            with review_tab:
+                bugs = analysis.get("findings", [])
+
+                heading(
+                    "04 / REVIEW RESULTS",
+                    "Potential code issues",
+                    "AI findings are hypotheses and should be verified "
+                    "against source code and tests.",
+                )
+
+                if not bugs:
                     if analysis:
-                        st.success("AI summary and review are available for this file.")
-                    elif selected in errors:
-                        st.error("Analysis failed. Review the processing error above.")
-                    else:
-                        st.warning("Source is available, but AI analysis was not run for this file.")
-                    if analysis.get("dropped_findings"):
-                        st.caption(f"{analysis['dropped_findings']} finding(s) were discarded because their quoted code could not be verified in the source.")
-                    st.markdown("</div>", unsafe_allow_html=True)
-
-                with review_tab:
-                    bugs = analysis.get("findings", [])
-                    st.markdown('<div class="panel">', unsafe_allow_html=True)
-                    heading("04 / REVIEW RESULTS", "Potential code issues", "AI findings are hypotheses and should be verified against source code and tests.")
-                    if not bugs:
-                        if analysis:
-                            st.success("No potential findings were flagged in this file. This does not prove the file is bug-free.")
-                        else:
-                            st.info("No AI review is available because this file was not analysed.")
-                    for bug in bugs:
-                        severity = str(bug.get("severity", "low")).lower()
-                        if severity not in {"high", "medium", "low"}:
-                            severity = "low"
-                        st.markdown(
-                            f'<div class="finding {severity}">'
-                            f'<div class="finding-title">{html.escape(severity.upper())} · {html.escape(str(bug.get("title", "Potential issue")))}'
-                            f'<span class="muted" style="font-weight:500;"> · {html.escape(str(bug.get("confidence", "medium")))} confidence</span></div>'
-                            f'<div class="muted">{html.escape(str(bug.get("line_hint", "No line reference provided")))}</div>'
-                            f'<div style="margin-top:7px;">{html.escape(str(bug.get("explanation", "")))}</div>'
-                            f'{evidence_html(bug)}'
-                            f'<div class="muted" style="margin-top:9px;"><b>Suggested fix:</b> {html.escape(str(bug.get("suggested_fix", "Not provided")))}</div>'
-                            f'</div>',
-                            unsafe_allow_html=True,
+                        st.success(
+                            "No potential findings were flagged in this file. "
+                            "This does not prove the file is bug-free."
                         )
-                    st.markdown("</div>", unsafe_allow_html=True)
-
-                with source_tab:
-                    st.markdown('<div class="panel">', unsafe_allow_html=True)
-                    heading("05 / SOURCE VIEW", "Code preview", "Read the downloaded source with syntax highlighting where supported.")
-                    if content:
-                        language_aliases = {"py": "python", "js": "javascript", "ts": "typescript", "tsx": "tsx", "jsx": "jsx", "yml": "yaml", "md": "markdown", "sh": "bash", "htm": "html"}
-                        code_language = language_aliases.get(extension, extension)
-                        st.caption(f"Previewing {min(len(content), 30000):,} of {len(content):,} characters")
-                        st.code(content[:30000], language=code_language, line_numbers=True)
                     else:
-                        st.info("No source content is available for preview.")
-                    st.markdown("</div>", unsafe_allow_html=True)
+                        st.info(
+                            "No AI review is available because this file "
+                            "was not analysed."
+                        )
 
-                with st.expander("Ask AI about this file"):
-                    local_q = st.text_input("Your question", key="file_question")
-                    if st.button("Ask about selected file", key="ask_file") and local_q.strip():
-                        if message := limit_message("question", "questions"):
-                            st.error(message)
+                for bug in bugs:
+                    severity = str(
+                        bug.get("severity", "low")
+                    ).lower()
+
+                    if severity not in {"high", "medium", "low"}:
+                        severity = "low"
+
+                    st.markdown(
+                        f'<div class="finding {severity}">'
+                        f'<div class="finding-title">'
+                        f'{html.escape(severity.upper())} ? '
+                        f'{html.escape(str(bug.get("title", "Potential issue")))}'
+                        f'<span class="muted" style="font-weight:500;">'
+                        f' ? {html.escape(str(bug.get("confidence", "medium")))} confidence'
+                        f'</span></div>'
+                        f'<div class="muted">'
+                        f'{html.escape(str(bug.get("line_hint", "No line reference provided")))}'
+                        f'</div>'
+                        f'<div style="margin-top:7px;">'
+                        f'{html.escape(str(bug.get("explanation", "")))}'
+                        f'</div>'
+                        f'{evidence_html(bug)}'
+                        f'<div class="muted" style="margin-top:9px;">'
+                        f'<b>Suggested fix:</b> '
+                        f'{html.escape(str(bug.get("suggested_fix", "Not provided")))}'
+                        f'</div></div>',
+                        unsafe_allow_html=True,
+                    )
+
+            with source_tab:
+                heading(
+                    "05 / SOURCE VIEW",
+                    "Source code",
+                    "Inspect the downloaded source with syntax highlighting.",
+                )
+
+                if content:
+                    language_aliases = {
+                        "py": "python",
+                        "js": "javascript",
+                        "ts": "typescript",
+                        "tsx": "tsx",
+                        "jsx": "jsx",
+                        "yml": "yaml",
+                        "md": "markdown",
+                        "sh": "bash",
+                        "htm": "html",
+                    }
+                    code_language = language_aliases.get(
+                        extension, extension
+                    )
+
+                    st.caption(
+                        f"Previewing {min(len(content), 30000):,} "
+                        f"of {len(content):,} characters."
+                    )
+                    st.code(
+                        content[:30000],
+                        language=code_language,
+                        line_numbers=True,
+                    )
+                else:
+                    st.info("No source content is available for preview.")
+
+            # 06 ? Ask AI about this file
+            st.divider()
+
+            with st.expander("Ask AI about this file"):
+                local_q = st.text_input(
+                    "Your question",
+                    key="file_question",
+                    placeholder="What does this file do?",
+                )
+
+                if st.button(
+                    "Ask about selected file",
+                    key="ask_file",
+                ) and local_q.strip():
+                    if message := limit_message("question", "questions"):
+                        st.error(message)
                     else:
-                            try:
-                                with st.spinner("Reviewing file context..."):
-                                    answer = ask_repository(local_q, result, [], focus_file=selected)
-                                st.markdown(answer)
-                            except Exception as exc:
-                                st.error(f"Unable to answer: {exc}")
+                        try:
+                            with st.spinner("Reviewing file context..."):
+                                answer = ask_repository(
+                                    local_q,
+                                    result,
+                                    [],
+                                    focus_file=selected,
+                                )
+                            st.markdown(answer)
+                        except Exception as exc:
+                            st.error(f"Unable to answer: {exc}")
 
     render_run_notes(result)
 
@@ -1863,16 +2028,6 @@ elif page == "Architecture":
 
         dot_lines.append("}")
 
-        try:
-            st.graphviz_chart(
-                "\n".join(dot_lines),
-                use_container_width=True,
-            )
-
-        except Exception:
-            st.warning(
-                "The architecture diagram could not be rendered."
-            )
 
     else:
         st.info("No repository structure is available.")
@@ -1911,10 +2066,6 @@ elif page == "Architecture":
     dep_dot = to_dot(dep_graph)
 
     if dep_dot:
-        try:
-            st.graphviz_chart(dep_dot, use_container_width=True)
-        except Exception:
-            st.warning("The dependency graph could not be rendered.")
 
         left_dep, right_dep = st.columns(2)
 

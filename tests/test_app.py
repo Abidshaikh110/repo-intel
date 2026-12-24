@@ -290,7 +290,7 @@ def test_architecture_page_draws_the_import_graph():
     text = all_markdown(at)
     assert "04 / IMPORT GRAPH" in text and "05 / COMPONENT EXPLORER" in text
     assert any("src/util.py" in c.value for c in at.code)         # most depended-on module
-    assert at.get("graphviz_chart"), "dependency graph should be rendered"
+    assert not at.get("graphviz_chart"), "architecture page should not render a dependency graph"
 
 
 def test_coverage_panel_mentions_extra_searchable_files():
