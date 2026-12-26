@@ -2,7 +2,7 @@
 
 ### AI-powered GitHub repository intelligence workspace
 
-Repo Intel helps you understand an unfamiliar codebase. Point it at a public GitHub repository (or upload a ZIP) and it summarises the most important source files, flags potential issues, shows the project structure, writes technical documentation, and lets you ask questions about the code. Built with **Python, Streamlit, the GitHub REST API and Groq**.
+Repo Intel helps you understand an unfamiliar codebase. Point it at a public GitHub repository (or upload a ZIP) and it summarises the most important source files, flags potential issues, shows the project structure, writes technical documentation, and lets you ask questions about the code. Built with **Python, Streamlit, the GitHub REST API, LangChain and Groq**.
 
 ## Features
 
